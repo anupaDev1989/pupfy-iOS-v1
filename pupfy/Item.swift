@@ -6,8 +6,10 @@
 //
 
 import Foundation
+#if canImport(SwiftData)
 import SwiftData
 
+@available(iOS 17.0, *)
 @Model
 final class Item {
     var timestamp: Date
@@ -16,3 +18,4 @@ final class Item {
         self.timestamp = timestamp
     }
 }
+#endif
