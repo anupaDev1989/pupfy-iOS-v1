@@ -112,9 +112,10 @@ final class CameraViewModel: NSObject, ObservableObject {
 
     // MARK: - State
     @Published var isSessionRunning = false
-    @Published var soundDelaySeconds: Int = 3
+    @Published var soundDelaySeconds: Int = 1
     @Published var isPlayingCountdown = false
     @Published var countdownRemaining: Int = 0
+    @Published var showCountdownChip: Bool = false
     private var countdownTimer: DispatchSourceTimer?
     @Published var cameraAuthorized = false
     @Published var permissionDenied = false
@@ -250,6 +251,7 @@ extension CameraViewModel {
         DispatchQueue.main.async {
             self.countdownRemaining = self.soundDelaySeconds
             self.isPlayingCountdown = true
+            self.showCountdownChip = self.soundDelaySeconds > 0
             print("[Sound] Countdown started (seconds=\(self.soundDelaySeconds)) id=\(id ?? "<nil>")")
         }
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.main)
@@ -262,6 +264,7 @@ extension CameraViewModel {
             } else {
                 self.countdownRemaining = 0
                 self.isPlayingCountdown = false
+                self.showCountdownChip = false
                 print("[Sound] Countdown finished, playing...")
                 self.playSound(id: id)
                 self.selectedUserSoundSlot = nil

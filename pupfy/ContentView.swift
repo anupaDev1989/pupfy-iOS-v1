@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @StateObject private var camera = CameraViewModel()
@@ -26,9 +27,9 @@ struct ContentView: View {
                     Button(action: { camera.toggleFlash() }) {
                         Image(systemName: camera.flashEnabled ? "bolt.fill" : "bolt.slash")
                             .font(.title3.weight(.bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(camera.flashEnabled ? PupfyColors.accent : .white)
                             .padding(10)
-                            .background(Color.black.opacity(0.25), in: Circle())
+                            .background(Color.black.opacity(camera.flashEnabled ? 0.9 : 0.25), in: Circle())
                     }
                     .disabled(!camera.activeLens.isBack)
 
@@ -49,6 +50,17 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
 
+                // Countdown chip (appears before Playing Sound chip)
+                if camera.showCountdownChip {
+                    Text("\(camera.countdownRemaining)s")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .transition(.opacity)
+                        .padding(.top, 8)
+                }
+                
                 // Fallback toast under the top bar
                 if let msg = camera.fallbackMessage {
                     Text(msg)
@@ -57,7 +69,7 @@ struct ContentView: View {
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
                         .transition(.opacity)
-                        .padding(.top, 8)
+                        .padding(.top, camera.showCountdownChip ? 4 : 8)
                 }
 
                 Spacer()
@@ -70,7 +82,7 @@ struct ContentView: View {
                             LensChip(
                                 title: lensChipLabel(for: lens),
                                 isActive: camera.activeLens == lens,
-                                borderColor: lens == .front ? Color.purple : nil
+                                borderColor: lens == .front ? PupfyColors.secondaryAccent : nil
                             ) {
                                 camera.switchTo(lens: lens)
                             }
@@ -87,14 +99,14 @@ struct ContentView: View {
                 BottomTray(
                     isReady: camera.isSessionRunning && !camera.isSwitchingDevice,
                     isCountingDown: camera.isPlayingCountdown,
-                    countdownRemaining: camera.countdownRemaining,
                     userSoundIds: camera.userSoundIds,
                     selectedSlot: camera.selectedUserSoundSlot,
                     onRandom: { camera.playRandomSound() },
                     onUser1: { camera.playUserSound(slot: 0) },
                     onUser2: { camera.playUserSound(slot: 1) },
                     onUser3: { camera.playUserSound(slot: 2) },
-                    onCapture: { camera.capturePhoto() }
+                    onCapture: { camera.capturePhoto() },
+                    onPhotos: { openPhotosApp() }
                 )
                 .padding(.horizontal)
                 .padding(.bottom, 22)
@@ -108,7 +120,7 @@ struct ContentView: View {
                     let x = max(0, min(1, p.x)) * geo.size.width
                     let y = max(0, min(1, p.y)) * geo.size.height
                     Circle()
-                        .strokeBorder(Color.yellow, lineWidth: 2)
+                        .strokeBorder(PupfyColors.accent, lineWidth: 2)
                         .frame(width: 80, height: 80)
                         .position(x: x, y: y)
                         .shadow(color: Color.black.opacity(0.4), radius: 6)
@@ -119,6 +131,13 @@ struct ContentView: View {
         }
         .onAppear { camera.startSession() }
         .onDisappear { camera.stopSession() }
+    }
+    
+    // Function to open Photos app
+    private func openPhotosApp() {
+        if let url = URL(string: "photos-redirect://") {
+            UIApplication.shared.open(url)
+        }
     }
 
     // Available lenses derived from capability discovery
@@ -199,9 +218,10 @@ private struct SettingsView: View {
             Form {
                 Section(header: Text("Countdown")) {
                     Picker("Delay", selection: $camera.soundDelaySeconds) {
-                        ForEach(1...5, id: \.self) { s in
-                            Text("\(s) seconds").tag(s)
-                        }
+                        Text("No Delay").tag(0)
+                        Text("1s").tag(1)
+                        Text("2s").tag(2)
+                        Text("3s").tag(3)
                     }
                     .pickerStyle(.segmented)
                 }
@@ -242,7 +262,6 @@ private struct SettingsView: View {
 private struct BottomTray: View {
     let isReady: Bool
     let isCountingDown: Bool
-    let countdownRemaining: Int
     let userSoundIds: [String]
     let selectedSlot: Int?
     let onRandom: () -> Void
@@ -250,19 +269,28 @@ private struct BottomTray: View {
     let onUser2: () -> Void
     let onUser3: () -> Void
     let onCapture: () -> Void
+    let onPhotos: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
-            // Left: 2x2 grid of sounds (Random + 3 user-configurable)
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    RoundIconButton(system: "shuffle", isActive: isCountingDown && selectedSlot == nil, action: onRandom)
-                    RoundImageButton(image: SoundLibrary.image(for: userSoundIds.indices.contains(0) ? userSoundIds[0] : "cat1"), isActive: isCountingDown && selectedSlot == 0, action: onUser1)
-                }
-                HStack(spacing: 10) {
-                    RoundImageButton(image: SoundLibrary.image(for: userSoundIds.indices.contains(1) ? userSoundIds[1] : "cat1"), isActive: isCountingDown && selectedSlot == 1, action: onUser2)
-                    RoundImageButton(image: SoundLibrary.image(for: userSoundIds.indices.contains(2) ? userSoundIds[2] : "cat1"), isActive: isCountingDown && selectedSlot == 2, action: onUser3)
-                }
+            // Left: Random button (pinned) + vertical paging list of user sounds
+            HStack(spacing: 12) {
+                // Random is always visible
+                RoundIconButton(system: "shuffle", isActive: isCountingDown && selectedSlot == nil, action: onRandom)
+
+                // Vertically paged list of user sound buttons (one full button visible at a time)
+                VerticalSoundList(
+                    ids: userSoundIds,
+                    isCountingDown: isCountingDown,
+                    selectedSlot: selectedSlot,
+                    onTapIndex: { idx in
+                        switch idx {
+                        case 0: onUser1()
+                        case 1: onUser2()
+                        default: onUser3()
+                        }
+                    }
+                )
             }
             .frame(width: 120, alignment: .leading)
 
@@ -273,13 +301,13 @@ private struct BottomTray: View {
                 ZStack {
                     Circle()
                         .fill(Color.white.opacity(isReady ? 0.2 : 0.1))
-                        .frame(width: 74, height: 74)
+                        .frame(width: 80, height: 80)
                     Circle()
                         .fill(Color.white.opacity(isReady ? 1.0 : 0.7))
-                        .frame(width: 64, height: 64)
+                        .frame(width: 70, height: 70)
                     Image(systemName: "pawprint.fill")
                         .font(.title)
-                        .foregroundColor(Color(.systemGray3))
+                        .foregroundColor(PupfyColors.primary)
                 }
             }
             .disabled(!isReady)
@@ -287,22 +315,21 @@ private struct BottomTray: View {
 
             Spacer(minLength: 8)
 
-            // Right: Timer
-            VStack(spacing: 6) {
-                Text("Timer")
-                    .font(.caption)
-                    .foregroundColor(.white.opacity(0.8))
-                Text(isCountingDown ? "\(countdownRemaining)s" : "—")
-                    .font(.headline.weight(.semibold))
+            // Right: Photos button
+            Button(action: onPhotos) {
+                Image(systemName: "photo.on.rectangle")
+                    .font(.title2)
                     .foregroundColor(.white)
-                    .frame(minWidth: 44)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.18), in: Capsule())
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.2))
+                    .clipShape(Circle())
             }
-            .frame(width: 120, alignment: .trailing)
+            .accessibilityLabel("Open Photos")
         }
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // Clip content to the same rounded rectangle so the sound list disappears at the dock edges
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -327,3 +354,36 @@ private struct RoundIconButton: View {
 }
 
 // (Removed legacy LensVerticalList)
+
+// MARK: - Vertical sound list (paged)
+private struct VerticalSoundList: View {
+    let ids: [String]
+    let isCountingDown: Bool
+    let selectedSlot: Int?
+    let onTapIndex: (Int) -> Void
+
+    @State private var index: Int = 0
+
+    var body: some View {
+        // Fixed-size vertical pager (one button visible), navigated by an up/down drag.
+        let buttonSize: CGFloat = 44
+        let safeIndex = min(max(index, 0), max(ids.count - 1, 0))
+        RoundImageButton(
+            image: SoundLibrary.image(for: ids.indices.contains(safeIndex) ? ids[safeIndex] : "cat1"),
+            isActive: isCountingDown && selectedSlot == safeIndex,
+            action: { onTapIndex(safeIndex) }
+        )
+        .frame(width: buttonSize, height: buttonSize)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 10)
+                .onEnded { value in
+                    let dy = value.translation.height
+                    if dy < -16 { index = min(index + 1, max(ids.count - 1, 0)) }
+                    else if dy > 16 { index = max(index - 1, 0) }
+                }
+        )
+        .accessibilityLabel("Sound selector")
+        .accessibilityValue(ids.indices.contains(safeIndex) ? ids[safeIndex] : "")
+    }
+}
