@@ -74,6 +74,7 @@ final class CameraViewModel: NSObject, ObservableObject {
     @Published var userSoundIds: [String] = SoundLibrary.defaultIds
     private let defaultsKeyUserSounds = "sound.user.ids"
     @Published var selectedUserSoundSlot: Int? = nil // highlights pressed button during countdown
+    @Published var selectedSoundId: String = SoundLibrary.defaultIds.first ?? ""
 
     override init() {
         super.init()
@@ -90,6 +91,8 @@ final class CameraViewModel: NSObject, ObservableObject {
         if let delay = UserDefaults.standard.object(forKey: defaultsKeySoundDelay) as? Int {
             self.soundDelaySeconds = delay
         }
+        // Default sound selection
+        self.selectedSoundId = userSoundIds.first ?? SoundLibrary.all.first?.id ?? ""
     }
 }
 

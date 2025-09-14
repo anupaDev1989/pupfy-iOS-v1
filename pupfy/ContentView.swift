@@ -48,7 +48,7 @@ struct ContentView: View {
                         SettingsView(camera: camera)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.top, 14)
 
                 // Countdown chip (appears before Playing Sound chip)
@@ -75,43 +75,29 @@ struct ContentView: View {
 
                 Spacer()
 
-                // Lens selection row (centered)
-                HStack {
-                    Spacer()
-                    HStack(spacing: 8) {
-                        ForEach(availableLenses, id: \.rawValue) { lens in
-                            LensChip(
-                                title: lensChipLabel(for: lens),
-                                isActive: camera.activeLens == lens,
-                                borderColor: lens == .front ? PupfyColors.secondaryAccent : nil
-                            ) {
-                                camera.switchTo(lens: lens)
-                            }
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
+                // Sound selector row
+                HorizontalSoundSelector(selectedSoundId: $camera.selectedSoundId)
+                    .environmentObject(camera)
+                    .padding(.bottom, 12)
 
-                // Removed legacy zoom steps row (now covered by lens selector)
-
-                // Bottom tray
+                // Bottom Control Dock
                 BottomTray(
                     isReady: camera.isSessionRunning && !camera.isSwitchingDevice,
-                    isCountingDown: camera.isPlayingCountdown,
-                    userSoundIds: camera.userSoundIds,
-                    selectedSlot: camera.selectedUserSoundSlot,
-                    onRandom: { camera.playRandomSound() },
-                    onUser1: { camera.playUserSound(slot: 0) },
-                    onUser2: { camera.playUserSound(slot: 1) },
-                    onUser3: { camera.playUserSound(slot: 2) },
                     onCapture: { camera.capturePhoto() },
                     onPhotos: { openPhotosApp() }
                 )
+                .padding()
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .padding(.horizontal)
                 .padding(.bottom, 22)
             }
+
+            // Vertical Lens Selector (as an overlay)
+            HStack {
+                Spacer()
+                LensVerticalList(camera: camera, availableLenses: availableLenses)
+            }
+            .padding(.trailing, 8)
             
             // (Removed) Lens vertical selector overlay — replaced by horizontal list
 
@@ -186,27 +172,6 @@ private struct LensChip: View {
     }
 }
 
-private struct RoundImageButton: View {
-    let image: Image
-    var isActive: Bool = false
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            image
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundColor(.white)
-                .frame(width: 44, height: 44)
-                .background((isActive ? Color.white.opacity(0.35) : Color.white.opacity(0.2)))
-                .overlay(
-                    Circle()
-                        .stroke(Color.white.opacity(isActive ? 0.9 : 0), lineWidth: 2)
-                )
-                .clipShape(Circle())
-        }
-    }
-}
 
 // Lightweight settings sheet
 private struct SettingsView: View {
@@ -271,50 +236,20 @@ private struct SettingsView: View {
 
 private struct BottomTray: View {
     let isReady: Bool
-    let isCountingDown: Bool
-    let userSoundIds: [String]
-    let selectedSlot: Int?
-    let onRandom: () -> Void
-    let onUser1: () -> Void
-    let onUser2: () -> Void
-    let onUser3: () -> Void
     let onCapture: () -> Void
     let onPhotos: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            // Left: Random button (pinned) + vertical paging list of user sounds
-            HStack(spacing: 12) {
-                // Random is always visible
-                RoundIconButton(system: "shuffle", isActive: isCountingDown && selectedSlot == nil, action: onRandom)
-
-                // Vertically paged list of user sound buttons (one full button visible at a time)
-                VerticalSoundList(
-                    ids: userSoundIds,
-                    isCountingDown: isCountingDown,
-                    selectedSlot: selectedSlot,
-                    onTapIndex: { idx in
-                        switch idx {
-                        case 0: onUser1()
-                        case 1: onUser2()
-                        default: onUser3()
-                        }
-                    }
-                )
-            }
-            .frame(width: 120, alignment: .leading)
-
-            Spacer(minLength: 8)
-
-            // Center: Capture button (large)
+        ZStack {
+            // Center: Capture button (large), increased ~30%
             Button(action: onCapture) {
                 ZStack {
                     Circle()
                         .fill(Color.white.opacity(isReady ? 0.2 : 0.1))
-                        .frame(width: 80, height: 80)
+                        .frame(width: 104, height: 104)
                     Circle()
                         .fill(Color.white.opacity(isReady ? 1.0 : 0.7))
-                        .frame(width: 70, height: 70)
+                        .frame(width: 91, height: 91)
                     Image(systemName: "pawprint.fill")
                         .font(.title)
                         .foregroundColor(PupfyColors.primary)
@@ -322,78 +257,111 @@ private struct BottomTray: View {
             }
             .disabled(!isReady)
             .accessibilityLabel("Capture")
-
-            Spacer(minLength: 8)
-
-            // Right: Photos button
-            Button(action: onPhotos) {
-                Image(systemName: "photo.on.rectangle")
-                    .font(.title2)
-                    .foregroundColor(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.2))
-                    .clipShape(Circle())
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(
+            HStack {
+                Spacer()
+                // Right: Photos button (unchanged)
+                Button(action: onPhotos) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.title2)
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.white.opacity(0.2))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Open Photos")
             }
-            .accessibilityLabel("Open Photos")
-        }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        // Clip content to the same rounded rectangle so the sound list disappears at the dock edges
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        )
     }
 }
 
-private struct RoundIconButton: View {
-    let system: String
-    var isActive: Bool = false
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: system)
-                .font(.title3)
-                .foregroundColor(.white)
-                .frame(width: 44, height: 44)
-                .background((isActive ? Color.white.opacity(0.35) : Color.white.opacity(0.2)))
-                .overlay(
-                    Circle()
-                        .stroke(Color.white.opacity(isActive ? 0.9 : 0), lineWidth: 2)
-                )
-                .clipShape(Circle())
-        }
-    }
-}
 
 // (Removed legacy LensVerticalList)
 
-// MARK: - Vertical sound list (paged)
-private struct VerticalSoundList: View {
-    let ids: [String]
-    let isCountingDown: Bool
-    let selectedSlot: Int?
-    let onTapIndex: (Int) -> Void
-
-    @State private var index: Int = 0
+// MARK: - Horizontal Sound Selector
+private struct HorizontalSoundSelector: View {
+    @Binding var selectedSoundId: String
+    @EnvironmentObject var camera: CameraViewModel
 
     var body: some View {
-        // Fixed-size vertical pager (one button visible), navigated by an up/down drag.
-        let buttonSize: CGFloat = 44
-        let safeIndex = min(max(index, 0), max(ids.count - 1, 0))
-        RoundImageButton(
-            image: SoundLibrary.image(for: ids.indices.contains(safeIndex) ? ids[safeIndex] : "cat1"),
-            isActive: isCountingDown && selectedSlot == safeIndex,
-            action: { onTapIndex(safeIndex) }
-        )
-        .frame(width: buttonSize, height: buttonSize)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    if dy < -16 { index = min(index + 1, max(ids.count - 1, 0)) }
-                    else if dy > 16 { index = max(index - 1, 0) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(SoundLibrary.all, id: \.id) { sound in
+                    VStack(spacing: 4) {
+                        // Selected sound name overlay
+                        Text(sound.displayName)
+                            .font(.caption2)
+                            .foregroundColor(.white)
+                            .padding(.vertical, 2)
+                            .padding(.horizontal, 6)
+                            .background(Color.black.opacity(0.5))
+                            .clipShape(Capsule())
+                            .opacity(selectedSoundId == sound.id ? 1 : 0)
+
+                        // Icon Button
+                        SoundIconButton(sound: sound, isSelected: selectedSoundId == sound.id) {
+                            selectedSoundId = sound.id
+                            camera.playNow(id: sound.id)
+                        }
+                    }
                 }
-        )
-        .accessibilityLabel("Sound selector")
-        .accessibilityValue(ids.indices.contains(safeIndex) ? ids[safeIndex] : "")
+            }
+            .padding(.horizontal, 16)
+        }
+        .frame(height: 70) // Increased height to accommodate text
     }
 }
+
+private struct SoundIconButton: View {
+    let sound: SoundItem
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SoundLibrary.image(for: sound.id)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 28, height: 28)
+                .foregroundColor(.white)
+                .frame(width: 50, height: 50)
+                .background(isSelected ? Color.white.opacity(0.35) : Color.white.opacity(0.2))
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(isSelected ? 0.9 : 0), lineWidth: 2)
+                )
+        }
+    }
+}
+
+private struct LensVerticalList: View {
+    @ObservedObject var camera: CameraViewModel
+    let availableLenses: [LensKind]
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(availableLenses, id: \.rawValue) { lens in
+                LensChip(
+                    title: lensChipLabel(for: lens),
+                    isActive: camera.activeLens == lens,
+                    borderColor: lens == .front ? PupfyColors.secondaryAccent : nil
+                ) {
+                    camera.switchTo(lens: lens)
+                }
+            }
+        }
+    }
+    
+    private func lensChipLabel(for lens: LensKind) -> String {
+        switch lens {
+        case .front: return "Front"
+        case .ultraWideBack: return "0.5x"
+        case .wideBack: return "1x"
+        case .telephotoBack: return "5x"
+        }
+    }
+}
+
