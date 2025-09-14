@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import AVFoundation
 import UIKit
 
 struct ContentView: View {
@@ -233,6 +234,15 @@ private struct SettingsView: View {
                         Text(camera.activeLens.isBack ? "Back" : "Front")
                             .foregroundColor(.secondary)
                     }
+                }
+
+                Section(header: Text("Photo Quality")) {
+                    Picker("Quality", selection: $camera.photoQualityPreference) {
+                        Text("Speed").tag(AVCapturePhotoOutput.QualityPrioritization.speed)
+                        Text("Balanced").tag(AVCapturePhotoOutput.QualityPrioritization.balanced)
+                        Text("Quality").tag(AVCapturePhotoOutput.QualityPrioritization.quality)
+                    }
+                    .pickerStyle(.segmented)
                 }
 
                 Section(header: Text("Sound Test"), footer: Text("Use to verify audio pipeline without countdown.")) {

@@ -10,7 +10,6 @@
 import Foundation
 import AVFoundation
 
-#if false
 
 /// Mirrors the guide's LensKind set
 enum LensKind: String, CaseIterable, Codable {
@@ -133,4 +132,3 @@ final class LensResolver {
     }
 }
 
-#endif

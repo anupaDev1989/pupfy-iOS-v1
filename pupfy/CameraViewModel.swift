@@ -20,87 +20,7 @@ import AVFAudio
 // Local sound registry
 // NOTE: This file is part of the main target; we can reference SoundLibrary defined in SoundLibrary.swift
 
-// MARK: - Lens Types & Resolver (Guide: Capability Discovery / Fallbacks)
-// Inlined here to ensure availability to the compiler even if Xcode target membership
-// hasn't refreshed for newly added files yet.
-enum LensKind: String, CaseIterable, Codable {
-    case ultraWideBack
-    case wideBack
-    case telephotoBack
-    case front
-
-    var isBack: Bool {
-        switch self {
-        case .ultraWideBack, .wideBack, .telephotoBack: return true
-        case .front: return false
-        }
-    }
-}
-
-struct LensAvailability: Equatable {
-    let ultraWideBack: Bool
-    let wideBack: Bool
-    let telephotoBack: Bool
-    let front: Bool
-
-    var anyBack: Bool { ultraWideBack || wideBack || telephotoBack }
-}
-
-final class LensResolver {
-    func discoverAvailability() -> LensAvailability {
-        #if os(iOS)
-        let types: [AVCaptureDevice.DeviceType] = [
-            .builtInUltraWideCamera,
-            .builtInWideAngleCamera,
-            .builtInTelephotoCamera,
-            .builtInTrueDepthCamera
-        ]
-        let back = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back)
-        let front = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .front)
-        let backTypes = Set(back.devices.map { $0.deviceType })
-        let frontTypes = Set(front.devices.map { $0.deviceType })
-        return LensAvailability(
-            ultraWideBack: backTypes.contains(.builtInUltraWideCamera),
-            wideBack: backTypes.contains(.builtInWideAngleCamera),
-            telephotoBack: backTypes.contains(.builtInTelephotoCamera),
-            front: frontTypes.contains(.builtInTrueDepthCamera) || frontTypes.contains(.builtInWideAngleCamera)
-        )
-        #else
-        return LensAvailability(ultraWideBack: false, wideBack: true, telephotoBack: false, front: true)
-        #endif
-    }
-
-    func resolveBestDevice(for requested: LensKind) -> (device: AVCaptureDevice, resolved: LensKind)? {
-        #if os(iOS)
-        switch requested {
-        case .ultraWideBack:
-            if let d = device(for: .builtInUltraWideCamera, position: .back) { return (d, .ultraWideBack) }
-            if let d = device(for: .builtInWideAngleCamera, position: .back) { return (d, .wideBack) }
-            return nil
-        case .wideBack:
-            if let d = device(for: .builtInWideAngleCamera, position: .back) { return (d, .wideBack) }
-            if let d = device(for: .builtInUltraWideCamera, position: .back) { return (d, .ultraWideBack) }
-            if let d = device(for: .builtInTelephotoCamera, position: .back) { return (d, .telephotoBack) }
-            return nil
-        case .telephotoBack:
-            if let d = device(for: .builtInTelephotoCamera, position: .back) { return (d, .telephotoBack) }
-            if let d = device(for: .builtInWideAngleCamera, position: .back) { return (d, .wideBack) }
-            return nil
-        case .front:
-            if let d = device(for: .builtInTrueDepthCamera, position: .front) { return (d, .front) }
-            if let d = device(for: .builtInWideAngleCamera, position: .front) { return (d, .front) }
-            return nil
-        }
-        #else
-        return nil
-        #endif
-    }
-
-    private func device(for deviceType: AVCaptureDevice.DeviceType, position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        let session = AVCaptureDevice.DiscoverySession(deviceTypes: [deviceType], mediaType: .video, position: position)
-        return session.devices.first
-    }
-}
+// Lens types and resolver moved to `pupfy/pupfy/LensResolver.swift`.
 
 final class CameraViewModel: NSObject, ObservableObject {
     // MARK: - Session
@@ -112,7 +32,7 @@ final class CameraViewModel: NSObject, ObservableObject {
 
     // MARK: - State
     @Published var isSessionRunning = false
-    @Published var soundDelaySeconds: Int = 1
+    @Published var soundDelaySeconds: Int = 1 { didSet { persistSoundDelay() } }
     @Published var isPlayingCountdown = false
     @Published var countdownRemaining: Int = 0
     @Published var showCountdownChip: Bool = false
@@ -125,6 +45,9 @@ final class CameraViewModel: NSObject, ObservableObject {
     @Published var zoomFactor: CGFloat = 1.0
     @Published var availableZoomFactors: [CGFloat] = [0.5, 1.0, 5.0]
     private var pendingZoomFactor: CGFloat?
+
+    // Photo quality preference (iOS 17): speed/balanced/quality
+    @Published var photoQualityPreference: AVCapturePhotoOutput.QualityPrioritization = .balanced { didSet { persistPhotoQualityPreference() } }
 
     // MARK: - Lens & Focus (Guide: Capability Discovery / Switching / Touch-to-Focus)
     private let lensResolver = LensResolver()
@@ -141,8 +64,8 @@ final class CameraViewModel: NSObject, ObservableObject {
 
     var isUsingBackCamera: Bool { activeLens.isBack }
 
-    private let defaultsKeyActiveLens = "camera.activeLens"
-    private let defaultsKeyLastBackLens = "camera.lastBackLens"
+    private let defaultsKeyPhotoQuality = "camera.photoQualityPreference"
+    private let defaultsKeySoundDelay = "sound.delay.seconds"
 
     // MARK: - Audio
     private var audioPlayer: AVAudioPlayer?
@@ -159,6 +82,13 @@ final class CameraViewModel: NSObject, ObservableObject {
             userSoundIds = valid.isEmpty ? SoundLibrary.defaultIds : valid
         } else {
             userSoundIds = SoundLibrary.defaultIds
+        }
+        // Restore persisted preferences (non-lens)
+        if let code = UserDefaults.standard.object(forKey: defaultsKeyPhotoQuality) as? Int {
+            self.photoQualityPreference = decodeQuality(code)
+        }
+        if let delay = UserDefaults.standard.object(forKey: defaultsKeySoundDelay) as? Int {
+            self.soundDelaySeconds = delay
         }
     }
 }
@@ -221,14 +151,8 @@ extension CameraViewModel {
             let settings = AVCapturePhotoSettings()
             // Clamp quality prioritization to output capability to prevent crash
             let maxPQ = self.photoOutput.maxPhotoQualityPrioritization
-            switch maxPQ {
-            case .quality:
-                settings.photoQualityPrioritization = .quality
-            case .balanced:
-                settings.photoQualityPrioritization = .balanced
-            default:
-                settings.photoQualityPrioritization = .speed
-            }
+            let desired = self.photoQualityPreference
+            settings.photoQualityPrioritization = self.clampQuality(desired, to: maxPQ)
             // Apply flash if supported and using a back camera with hardware flash
             #if os(iOS)
             if let device = self.videoDeviceInput?.device, device.hasFlash, self.activeLens.isBack {
@@ -285,10 +209,8 @@ private extension CameraViewModel {
         session.sessionPreset = .photo
 
         // Input (Guide: Switching Front/Back and Specific Lenses)
-        // Restore last lens or default to Wide Back
-        let desiredLens = restoredLensPreference() ?? .wideBack
-        let resolved = lensResolver.resolveBestDevice(for: desiredLens)
-            ?? lensResolver.resolveBestDevice(for: .wideBack)
+        // Default lens: Wide Back (1x). No persistence across app launches.
+        let resolved = lensResolver.resolveBestDevice(for: .wideBack)
             ?? lensResolver.resolveBestDevice(for: .front)
 
         guard let (initialDevice, initialLens) = resolved else {
@@ -309,17 +231,15 @@ private extension CameraViewModel {
         // Output
         if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
-            if #available(iOS 16.0, *) {
-                // Use maxPhotoDimensions instead of deprecated high-res flags.
-                // Choose the largest supported dimension by area.
-                let active = initialDevice.activeFormat
-                if let best = active.supportedMaxPhotoDimensions.max(by: { (lhs, rhs) in
-                    let lArea = Int(lhs.width) * Int(lhs.height)
-                    let rArea = Int(rhs.width) * Int(rhs.height)
-                    return lArea < rArea
-                }) {
-                    photoOutput.maxPhotoDimensions = best
-                }
+            // Use maxPhotoDimensions instead of deprecated high-res flags.
+            // Choose the largest supported dimension by area.
+            let active = initialDevice.activeFormat
+            if let best = active.supportedMaxPhotoDimensions.max(by: { (lhs, rhs) in
+                let lArea = Int(lhs.width) * Int(lhs.height)
+                let rArea = Int(rhs.width) * Int(rhs.height)
+                return lArea < rArea
+            }) {
+                photoOutput.maxPhotoDimensions = best
             }
         }
 
@@ -330,8 +250,9 @@ private extension CameraViewModel {
         DispatchQueue.main.async {
             self.activeLens = initialLens
             if initialLens.isBack { self.lastBackLens = initialLens }
-            self.persistLensPreference(current: initialLens)
             self.zoomFactor = 1.0
+            // Flash default is off each run. Keep false unless user toggles.
+            self.flashEnabled = false
         }
 
         // Configure device AF/AE defaults and subject-area monitoring
@@ -515,6 +436,49 @@ private extension CameraViewModel {
         #endif
     }
 
+    /// Clamp desired photo quality to the output-supported maximum (iOS 17)
+    private func clampQuality(_ desired: AVCapturePhotoOutput.QualityPrioritization,
+                              to max: AVCapturePhotoOutput.QualityPrioritization) -> AVCapturePhotoOutput.QualityPrioritization {
+        switch max {
+        case .quality:
+            return desired
+        case .balanced:
+            return desired == .quality ? .balanced : desired
+        case .speed:
+            return .speed
+        @unknown default:
+            return .balanced
+        }
+    }
+
+    // Persist only selected preferences
+    private func persistPhotoQualityPreference() {
+        let code = encodeQuality(photoQualityPreference)
+        UserDefaults.standard.set(code, forKey: defaultsKeyPhotoQuality)
+    }
+
+    private func persistSoundDelay() {
+        UserDefaults.standard.set(soundDelaySeconds, forKey: defaultsKeySoundDelay)
+    }
+
+    private func encodeQuality(_ q: AVCapturePhotoOutput.QualityPrioritization) -> Int {
+        switch q {
+        case .speed: return 0
+        case .balanced: return 1
+        case .quality: return 2
+        @unknown default: return 1
+        }
+    }
+
+    private func decodeQuality(_ code: Int) -> AVCapturePhotoOutput.QualityPrioritization {
+        switch code {
+        case 0: return .speed
+        case 1: return .balanced
+        case 2: return .quality
+        default: return .balanced
+        }
+    }
+
     // MARK: - Haptics
     func lightHaptic() {
         #if canImport(UIKit)
@@ -665,11 +629,10 @@ private extension CameraViewModel {
         applyPendingZoomIfNeeded(on: newDevice)
         updateZoomSteps(for: newDevice)
 
-        // Update state + persistence
+        // Update state (no persistence for lens or flash)
         DispatchQueue.main.async {
             self.activeLens = resolvedLens
             if resolvedLens.isBack { self.lastBackLens = resolvedLens }
-            self.persistLensPreference(current: resolvedLens)
             // Disable flash for front or if hardware lacks it
             #if os(iOS)
             if !newDevice.hasFlash || !resolvedLens.isBack { self.flashEnabled = false }
@@ -800,23 +763,7 @@ private extension CameraViewModel {
         }
     }
 
-    func restoredLensPreference() -> LensKind? {
-        let s = UserDefaults.standard.string(forKey: defaultsKeyActiveLens)
-        if let raw = s, let kind = LensKind(rawValue: raw) { return kind }
-        return nil
-    }
-
-    func persistLensPreference(current: LensKind) {
-        UserDefaults.standard.set(current.rawValue, forKey: defaultsKeyActiveLens)
-        if current.isBack {
-            UserDefaults.standard.set(current.rawValue, forKey: defaultsKeyLastBackLens)
-            lastBackLens = current
-        } else {
-            if let s = UserDefaults.standard.string(forKey: defaultsKeyLastBackLens), let k = LensKind(rawValue: s) {
-                lastBackLens = k
-            }
-        }
-    }
+    
 }
 
 // MARK: - Manual Sound Tests (Public)
