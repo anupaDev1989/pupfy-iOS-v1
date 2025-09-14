@@ -71,6 +71,7 @@ final class CameraViewModel: NSObject, ObservableObject {
     private var audioPlayer: AVAudioPlayer?
     private var avPlayer: AVPlayer?
     private var avQueuePlayer: AVQueuePlayer?
+    @Published var currentlyPlayingSoundId: String? = nil
     @Published var userSoundIds: [String] = SoundLibrary.defaultIds
     private let defaultsKeyUserSounds = "sound.user.ids"
     @Published var selectedUserSoundSlot: Int? = nil // highlights pressed button during countdown
@@ -348,6 +349,8 @@ private extension CameraViewModel {
     func playSound(id: String?) {
         #if os(iOS)
         ensureAudioSessionActive()
+        // Stop any existing playback first so sounds never overlap
+        stopAllSounds()
         // Try SoundPool first if we can resolve an id in the registry
         var resolvedItem: SoundItem?
         if let id, let it = SoundLibrary.item(for: id) { resolvedItem = it }
@@ -358,6 +361,7 @@ private extension CameraViewModel {
         if let it = resolvedItem {
             let ok = SoundPool.shared.play(id: it.id)
             if ok {
+                DispatchQueue.main.async { self.currentlyPlayingSoundId = it.id }
                 DispatchQueue.main.async {
                     self.fallbackMessage = "Playing sound"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.fallbackMessage = nil }
@@ -378,6 +382,7 @@ private extension CameraViewModel {
             do {
                 try SoundPlayer.shared.startEngineIfNeeded()
                 SoundPlayer.shared.play(url: url, volume: 1.0)
+                DispatchQueue.main.async { self.currentlyPlayingSoundId = resolvedItem?.id }
                 DispatchQueue.main.async {
                     self.fallbackMessage = "Playing sound"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.fallbackMessage = nil }
@@ -394,6 +399,7 @@ private extension CameraViewModel {
                 if let dur = audioPlayer?.duration { print("[Sound] Player ready, duration=\(dur)s") }
                 let ok = audioPlayer?.play() ?? false
                 if ok {
+                    DispatchQueue.main.async { self.currentlyPlayingSoundId = resolvedItem?.id }
                     print("[Sound] AVAudioPlayer playback started")
                     DispatchQueue.main.async {
                         self.fallbackMessage = "Playing sound"
@@ -414,6 +420,7 @@ private extension CameraViewModel {
             q.volume = 1.0
             self.avQueuePlayer = q
             q.play()
+            DispatchQueue.main.async { self.currentlyPlayingSoundId = resolvedItem?.id }
             print("[Sound] AVQueuePlayer playback started")
             DispatchQueue.main.async {
                 self.fallbackMessage = "Playing sound"
@@ -436,6 +443,19 @@ private extension CameraViewModel {
         }
         #else
         AudioServicesPlaySystemSound(1104)
+        #endif
+    }
+
+    /// Stops all in-flight audio so the next selection does not overlap.
+    func stopAllSounds() {
+        #if os(iOS)
+        SoundPlayer.shared.stop()
+        avQueuePlayer?.pause()
+        avQueuePlayer?.removeAllItems()
+        audioPlayer?.stop()
+        audioPlayer = nil
+        SoundPool.shared.stopAll()
+        DispatchQueue.main.async { self.currentlyPlayingSoundId = nil }
         #endif
     }
 
@@ -773,6 +793,16 @@ private extension CameraViewModel {
 extension CameraViewModel {
     func playNow(id: String?) {
         print("[Sound] playNow requested id=\(id ?? "<nil>")")
+        #if os(iOS)
+        // If the same sound is already playing, stop it (toggle behavior)
+        if let cur = currentlyPlayingSoundId, let id, cur == id {
+            print("[Sound] Same id tapped again -> stopping")
+            stopAllSounds()
+            return
+        }
+        // Otherwise, stop anything else and play the new sound
+        stopAllSounds()
+        #endif
         playSound(id: id)
     }
 

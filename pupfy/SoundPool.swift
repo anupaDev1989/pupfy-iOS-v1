@@ -54,4 +54,12 @@ final class SoundPool {
         return false
         #endif
     }
+
+    func stopAll() {
+        #if os(iOS)
+        sync.sync {
+            for (_, p) in self.players { if p.isPlaying { p.stop() } }
+        }
+        #endif
+    }
 }

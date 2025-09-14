@@ -286,31 +286,57 @@ private struct HorizontalSoundSelector: View {
     @EnvironmentObject var camera: CameraViewModel
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                ForEach(SoundLibrary.all, id: \.id) { sound in
-                    VStack(spacing: 4) {
-                        // Selected sound name overlay
-                        Text(sound.displayName)
-                            .font(.caption2)
-                            .foregroundColor(.white)
-                            .padding(.vertical, 2)
-                            .padding(.horizontal, 6)
-                            .background(Color.black.opacity(0.5))
-                            .clipShape(Capsule())
-                            .opacity(selectedSoundId == sound.id ? 1 : 0)
+        HStack(spacing: 12) {
+            // Fixed Random sound button (left) aligned with other sound buttons
+            VStack(spacing: 4) {
+                // Hidden label placeholder to keep vertical alignment consistent
+                Text("Random")
+                    .font(.caption2)
+                    .foregroundColor(.white)
+                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .background(Color.black.opacity(0.5))
+                    .clipShape(Capsule())
+                    .opacity(0)
 
-                        // Icon Button
-                        SoundIconButton(sound: sound, isSelected: selectedSoundId == sound.id) {
-                            selectedSoundId = sound.id
-                            camera.playNow(id: sound.id)
+                Button(action: { camera.playRandomSound() }) {
+                    Image(systemName: "shuffle")
+                        .font(.title3)
+                        .foregroundColor(.white)
+                        .frame(width: 50, height: 50)
+                        .background(Color.white.opacity(0.2))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Play Random Sound")
+            }
+
+            // Scrollable sounds list (right)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(SoundLibrary.all, id: \.id) { sound in
+                        VStack(spacing: 4) {
+                            // Selected sound name overlay
+                            Text(sound.displayName)
+                                .font(.caption2)
+                                .foregroundColor(.white)
+                                .padding(.vertical, 2)
+                                .padding(.horizontal, 6)
+                                .background(Color.black.opacity(0.5))
+                                .clipShape(Capsule())
+                                .opacity(selectedSoundId == sound.id ? 1 : 0)
+
+                            // Icon Button
+                            SoundIconButton(sound: sound, isSelected: selectedSoundId == sound.id) {
+                                selectedSoundId = sound.id
+                                camera.playNow(id: sound.id)
+                            }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 16)
         }
-        .frame(height: 70) // Increased height to accommodate text
+        .padding(.horizontal, 16)
+        .frame(height: 70) // Height accommodates text overlays above icons
     }
 }
 
